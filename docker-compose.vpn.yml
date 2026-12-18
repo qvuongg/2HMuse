@@ -1,0 +1,39 @@
+# Enable with: docker compose -f docker-compose.yml -f docker-compose.vpn.yml up -d
+services:
+  surfshark:
+    image: ${MUSE2API_VPN_IMAGE:-qmcgaw/gluetun@sha256:63bcecbd48be2db742440f366231b5fe72e657fcbde02c7285e606e51c147cff}
+    container_name: muse2api-vpn
+    cap_add:
+      - NET_ADMIN
+    devices:
+      - /dev/net/tun:/dev/net/tun
+    restart: unless-stopped
+    env_file:
+      - ${MUSE2API_SURFSHARK_ENV:-./surfshark.env}
+    environment:
+      VPN_SERVICE_PROVIDER: surfshark
+      VPN_TYPE: openvpn
+      OPENVPN_PROTOCOL: udp
+      FIREWALL: "on"
+      FIREWALL_INPUT_PORTS: "18610,8888"
+      HTTPPROXY: "on"
+      HTTPPROXY_LOG: "off"
+      HTTPPROXY_STEALTH: "on"
+      TZ: Asia/Ho_Chi_Minh
+    ports:
+      - "127.0.0.1:18610:18610"
+      - "127.0.0.1:18888:8888"
+    volumes:
+      - ./data/vpn:/gluetun
+    healthcheck:
+      test: ["CMD", "/gluetun-entrypoint", "healthcheck"]
+      interval: 15s
+      timeout: 10s
+      retries: 4
+      start_period: 45s
+  muse2api:
+    ports: !reset []
+    network_mode: "service:surfshark"
+    depends_on:
+      surfshark:
+        condition: service_healthy

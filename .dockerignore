@@ -1,0 +1,13 @@
+.git
+data
+.env
+.env.*
+!.env.example
+surfshark.env
+__pycache__
+**/__pycache__
+*.pyc
+.venv
+venv
+*.log
+*.zip
