@@ -6,7 +6,7 @@ png=base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42m
 with sync_playwright() as p:
  b=p.chromium.launch(headless=True);page=b.new_page(accept_downloads=True)
  errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
- posts=[];zip_ids=[];zip_suffixes=[];zip_names=[];fail_poll=[True];active=set();peak=[0]
+ failed_tasks=set();posts=[];zip_ids=[];zip_suffixes=[];zip_names=[];fail_poll=[True];hold_retry=[None];active=set();peak=[0]
  def handle(route):
   req=route.request;url=req.url
   if url.endswith('/admin'):return route.fulfill(content_type='text/html',body=html)
@@ -14,7 +14,9 @@ with sync_playwright() as p:
    data=req.post_data_json;posts.append(data);active.add(f'task-{len(posts)}');peak[0]=max(peak[0],len(active))
    return route.fulfill(content_type='application/json',body=json.dumps({'id':f'task-{len(posts)}'}))
   if '/v1/videos/task-' in url:
+   if url.rsplit('/',1)[-1] in failed_tasks:return route.fulfill(content_type='application/json',body='{"status":"failed","error":"fixture failure"}')
    if fail_poll[0]:return route.fulfill(status=503,body='temporary')
+   if hold_retry[0] is not None and len(posts)<hold_retry[0] and int(url.rsplit('-',1)[-1])>hold_retry[0]-6:return route.fulfill(content_type='application/json',body='{"status":"processing"}')
    active.discard(url.rsplit('/',1)[-1])
    return route.fulfill(content_type='application/json',body='{"status":"completed"}')
   if url.endswith('/v1/video-batch/download'):
@@ -29,6 +31,7 @@ with sync_playwright() as p:
  # webkitdirectory is normally supplied by the OS folder chooser; construct the same FileList.
  page.evaluate("""data => {const dt=new DataTransfer();for(let i=1;i<=25;i++){const bytes=Uint8Array.from(atob(data),x=>x.charCodeAt(0));const f=new File([bytes,String(i)],i+'.png',{type:'image/png'});Object.defineProperty(f,'webkitRelativePath',{value:'images/'+i+'.png'});dt.items.add(f)}document.getElementById('batchImages').files=dt.files;}""",base64.b64encode(png).decode())
  page.locator('#batchCheck').click();page.wait_for_function('videoBatch && videoBatch.rows.length===25')
+ page.wait_for_function('document.querySelectorAll("#batchRows tr").length===25')
  assert page.locator('#batchRows tr').count()==25
  page.locator('#batchStart').click()
  page.wait_for_function('!videoBatchRunning && videoBatch.rows[0].taskId')
@@ -83,6 +86,19 @@ with sync_playwright() as p:
  assert page.locator('#batchRows input[type=checkbox]:checked').count()==1
  page.locator('#batchSelectNone').click()
  assert page.locator('#batchRows input[type=checkbox]:checked').count()==0
+ # Six scattered failures must launch together, even though only three lie in rows 1..6.
+ retry_numbers=[2,4,5,7,19,22]
+ page.evaluate("""numbers=>{for(const r of videoBatch.rows){r.status=numbers.includes(r.number)?'failed':'completed';r.selected=false;}saveVideoBatch();renderVideoBatch();}""",retry_numbers)
+ failed_tasks.update(page.evaluate("videoBatch.rows.filter(r=>r.status==='failed'&&r.taskId).map(r=>r.taskId)"))
+ before=len(posts);hold_retry[0]=before+6
+ page.once('dialog',lambda d:d.accept());page.locator('#batchRetry').click()
+ page.wait_for_function('document.querySelectorAll("#batchRows input[type=checkbox]:checked").length===6')
+ with page.expect_download():
+  page.locator('#batchStart').click();page.wait_for_function('!videoBatchRunning && videoBatch.rows.every(r=>r.status==="completed")')
+ hold_retry[0]=None
+ assert len(posts)==before+6
+ assert sorted(x['output_name'] for x in posts[before:])==sorted(str(n)+'.mp4' for n in retry_numbers)
+ assert len({x['video_group'] for x in posts[before:]})==1
  # Partial ZIP remains available while the rest are running; preserve gaps and numbering.
  before=len(posts)
  page.evaluate("""() => {videoBatchRunning=true;for(const row of videoBatch.rows){row.status=[2,8,20].includes(row.number)?'running':'completed';row.taskId='partial-'+row.number;}renderVideoBatch();}""")
@@ -92,7 +108,24 @@ with sync_playwright() as p:
  assert zip_names[-1]==[str(n)+'.mp4' for n in range(1,26) if n not in (2,8,20)]
  assert len(posts)==before
  page.evaluate("videoBatchRunning=false")
+ # Custom wrapper is transmitted separately and creates its own resumable checkpoint.
+ page.locator('#batchCustomTemplate').check()
+ template='Use this image. {duration}s {aspect_ratio}. {prompt}'
+ page.locator('#batchPromptTemplate').fill(template)
+ page.locator('#batchCheck').click();page.wait_for_function('videoBatch && videoBatch.promptTemplate!==null')
+ assert page.evaluate('videoBatch.rows.every(r=>r.status==="pending")')
+ page.locator('#batchSelectNone').click();page.get_by_role('checkbox',name='Chọn video 1',exact=True).check()
+ before=len(posts)
+ page.locator('#batchStart').click();page.wait_for_function('!videoBatchRunning && videoBatch.rows[0].status==="completed"')
+ assert len(posts)==before+1 and posts[-1]['prompt_template']==template
+ assert posts[-1]['prompt']==prompts[0]
+ page.locator('#batchCheck').click();page.wait_for_function('videoBatch && videoBatch.rows[0].status==="completed"')
+ assert len(posts)==before+1
+ page.locator('#batchPromptTemplate').fill('missing placeholder')
+ page.locator('#batchCheck').click();page.wait_for_function('document.getElementById("batchMessage").textContent.includes("{prompt}")')
+ assert page.locator('#batchStart').is_disabled()
  # Parser and validation regressions.
+ page.locator('#batchCustomTemplate').uncheck()
  assert page.evaluate("parseVideoPrompts('one\\ntwo','lines')")==['one','two']
  page.evaluate("document.getElementById('batchImages').files=new DataTransfer().files")
  page.locator('#batchCheck').click();page.wait_for_function('document.getElementById("batchMessage").textContent.includes("Thiếu ảnh")')

@@ -2,6 +2,8 @@
 
 Bản tùy chỉnh Muse2API dùng cho quy trình tạo video hàng loạt của 2H.
 
+Phiên bản hiện tại: **1.7.0**. Xem [lịch sử thay đổi](CHANGELOG.md).
+
 ## Tính năng
 
 - File TXT nhiều prompt + thư mục ảnh đánh số; hỗ trợ `1.jpg` và `1a.jpg`.

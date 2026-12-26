@@ -46,3 +46,25 @@ Chọn **Bộ ảnh / ngôn ngữ** trước khi Kiểm tra file:
 ## Số video trong Media Library
 
 Video hàng loạt lưu nhãn `1.mp4`, `2.mp4` hoặc `1a.mp4`, `2a.mp4`. Media Library hiện số, mã đợt, mã tác vụ và phần đầu prompt; tải từng file cũng dùng tên có số. Tệp nội bộ giữ mã duy nhất để các đợt không ghi đè nhau. Với video cũ, chọn lại đúng TXT/thư mục và bấm Kiểm tra file để đồng bộ số từ tiến độ đã lưu; không tạo lại video.
+
+## Tùy chỉnh câu hướng dẫn Muse
+
+Trong API Playground, phần tạo video hàng loạt, bật **Tùy chỉnh câu hướng dẫn gửi Muse**.
+Điền mẫu có `{prompt}` để chèn nguyên văn prompt từ TXT. Các biến khác: `{duration}`,
+`{aspect_ratio}`, `{resolution}`, `{reference_instruction}`, `{channel_instruction}`.
+Ví dụ: `Dùng ảnh vừa tải làm khung đầu. Tạo video {duration} giây, {aspect_ratio}. {prompt}`.
+Dùng riêng `{prompt}` để không thêm bất kỳ câu mặc định nào. Mẫu tùy chỉnh thay toàn bộ
+phần hướng dẫn mặc định. Bỏ chọn để dùng cách cũ. Mẫu lưu ở trình duyệt.
+Thay mẫu sẽ tạo tiến độ riêng; muốn tiếp tục đợt cũ thì giữ đúng mẫu cũ.
+
+## Muse báo đã xong nhưng chưa có video trong tool
+
+Tool nhận cả thẻ video và thẻ tệp MP4. Khi thẻ có đường dẫn tệp thành phẩm,
+tool đọc đúng tệp đó qua phiên Muse hiện tại và kiểm tra video bằng ffprobe;
+không lấy lời nhắn “đã hoàn thành” làm bằng chứng. Tệp đọc thiếu bị loại bỏ.
+Sau khi khôi phục tác vụ cũ trên máy chủ, tải lại trang và bấm **Kiểm tra file**
+với bộ TXT/ảnh cũ để đồng bộ trạng thái rồi tải ZIP, không gửi tạo lại.
+
+Khi chạy lại các lỗi rải rác, tool gom các video được chọn chưa xong thành nhóm tối đa 6,
+không chia nhóm theo vị trí 1–6/7–12 của bảng gốc. Tên video và mã tác vụ cũ được giữ nguyên.
+Nếu còn dưới 6 video cần xử lý thì lượt cuối chạy đúng số còn lại.

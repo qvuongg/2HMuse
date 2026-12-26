@@ -23,6 +23,12 @@ def native(session, route, payload):
     return body
 
 def mailbox(record):
+    if record.get('provider')=='tempmail_plus':
+        from tools.tempmail_plus import TempMailPlusInbox,InboxNeedsAttention
+        try:
+            if '_inbox' not in record:record['_inbox']=TempMailPlusInbox(record['email'])
+            return record['_inbox'].poll()
+        except InboxNeedsAttention as exc:raise LoginStopped(str(exc)) from None
     url=record['otp_url'].replace('\\:',':').replace('\\/','/')
     u=urlsplit(url)
     if u.scheme!='https' or u.hostname!='otp.haiproxy.top':raise LoginStopped('Link OTP không thuộc dịch vụ đã được chỉ định')
@@ -41,6 +47,13 @@ def recover_workspace(session):
     return 'unavailable'
 
 def login(record):
+    try:return _login(record)
+    finally:
+        inbox=record.pop('_inbox',None)
+        if inbox is not None:inbox.close()
+
+
+def _login(record):
     session=requests.Session();session.headers.update(HEADERS)
     session.get(BASE+'/',timeout=30).raise_for_status()
     state=native(session,'restart',{'resume':False})
@@ -114,7 +127,18 @@ def parse_records(text):
     records=[];seen=set()
     for number,line in enumerate(text.lstrip('\ufeff').splitlines(),1):
         if not line.strip() or line.lstrip().startswith('#'):continue
-        fields=[x.strip() for x in line.split('|')]
+        fields=[x.strip() for x in line.rstrip().removesuffix('\\').rstrip().split('|')]
+        if len(fields) in (2,3) and re.fullmatch(r'[^\s@|=]+@[^\s@|=]+\.[^\s@|=]+',fields[0]):
+            email,url=fields[0],fields[-1]
+            u=urlsplit(url.replace('\\:',':').replace('\\/','/'))
+            domains={'mailto.plus','fexpost.com','fexbox.org','mailbox.in.ua','rover.info','fextemp.com','any.pink','merepost.com'}
+            if u.scheme!='https' or u.netloc!='tempmail.plus' or email.rsplit('@',1)[1].lower() not in domains:
+                raise ValueError(f'Dòng {number}: hộp thư chưa được hỗ trợ; cần trang TempMail.Plus hợp lệ')
+            label='Muse-'+hashlib.sha256(email.lower().encode()).hexdigest()[:10]
+            if label in seen:raise ValueError(f'Dòng {number}: tài khoản trùng trong file')
+            seen.add(label);records.append(dict(label=label,email=email,otp_url='https://tempmail.plus/en/',provider='tempmail_plus',create_if_missing=True));continue
+        if fields and re.fullmatch(r'[^\s@|=]+@[^\s@|=]+\.[^\s@|=]+',fields[0]):
+            raise ValueError('File định dạng mới đã có cookie: dùng nút Import account để nhập. Đăng nhập OTP tự động chưa hỗ trợ loại file này.')
         if len(fields)!=4:raise ValueError(f'Dòng {number}: cần Mã | email | link OTP | cookie')
         label,email,url,_=fields
         url=url.replace('\\:',':').replace('\\/','/')

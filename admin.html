@@ -844,12 +844,18 @@
         </div>
       </div>
       <div class="hint" data-i18n="keepalive-hint">系统已开启<b>后台每 15 分钟双层静默保活（48h VM 续租 + One-Tap 30d/90d 自动免密续签）</b>与<b>多账号公平轮转（LRU）</b>；「测试」会真实打开 muse.ai 验证会话。</div>
+      <div class="row" style="gap:10px;margin:12px 0">
+        <label><input type="checkbox" id="poolSelectAll" onchange="selectAllPoolAccounts(this.checked)"> Chọn tất cả</label>
+        <span id="poolSelectedCount" role="status">Đã chọn 0 tài khoản</span>
+        <button id="poolDeleteSelected" onclick="deletePoolAccounts(false)" disabled>Xóa đã chọn</button>
+        <button id="poolDeleteAll" onclick="deletePoolAccounts(true)" disabled>Xóa toàn bộ tài khoản</button>
+      </div>
       <div class="tblwrap"><table>
         <thead><tr>
-          <th>标签</th><th>账号 ID</th><th>状态</th><th>有效期</th><th>额度</th><th data-i18n="col-enabled">启用</th><th>Cookie</th>
+          <th>Chọn</th><th>标签</th><th>账号 ID</th><th>状态</th><th>有效期</th><th>额度</th><th data-i18n="col-enabled">启用</th><th>Cookie</th>
           <th>最后使用</th><th>备注</th><th>操作</th>
         </tr></thead>
-        <tbody id="poolBody"><tr><td colspan="10" class="empty">加载中…</td></tr></tbody>
+        <tbody id="poolBody"><tr><td colspan="11" class="empty">加载中…</td></tr></tbody>
       </table></div>
     </div>
   </section>
@@ -1038,11 +1044,11 @@
         <div class="add-acc-grid" style="margin-top:10px">
           <div class="add-acc-cookie">
             <label>Cookie 字符串</label>
-            <p>Dán nguyên dòng <code>Mã | Email | Link OTP | hatch_sess=...</code>, mỗi tài khoản một dòng, hoặc chọn file TXT bên dưới. Email và link OTP không được lưu.</p>
+            <p>Chọn file TXT hoặc dán mỗi tài khoản một dòng. Hỗ trợ <code>Email | Link hộp thư | Mã/thông tin bổ sung | Cookie</code> và định dạng cũ <code>Mã | Email | Link OTP | Cookie</code>. File <code>Email | https://tempmail.plus/en/</code> hoặc <code>Email | Mật khẩu | https://tempmail.plus/en/</code> chưa có cookie sẽ tự chuyển sang đăng nhập OTP qua trình duyệt nền. Hỗ trợ thêm <code>Email | Mật khẩu | 2FA | Mã | Gói | uses:… | rem:… | vm:… | JSON cookie</code>. Tool chỉ nhập cookie Muse; mật khẩu, 2FA, thông tin hộp thư và mã bổ sung không được lưu. Định dạng mới tự có nhãn Muse-… ổn định theo email.</p>
             <label for="mAccountFile">File tài khoản Muse (.txt)</label>
             <input id="mAccountFile" type="file" accept=".txt,text/plain" onchange="readAccountImportFile(this)">
             <p id="accountFileMessage" role="status"></p>
-            <textarea id="mCookie" rows="6" placeholder="ID-01 | email@example.com | https://otp.example.com/read?... | hatch_sess=..."></textarea>
+            <textarea id="mCookie" rows="6" placeholder="email@example.com | https://toan59.site/inbox?email=... | thông-tin-bổ-sung | hatch_sess=...; hatch_vml=..."></textarea>
           </div>
           <div class="add-acc-side">
             <div>
@@ -1050,8 +1056,9 @@
               <input type="text" id="mLabel" placeholder="例如 acc-01">
             </div>
             <div class="add-acc-actions">
-              <button id="otpLoginButton" onclick="refreshAccountsOTP()">Đăng nhập lại bằng OTP</button>
-              <button class="primary-lg" onclick="addAccount(true)">导入账号</button>
+              <button id="otpLoginButton" onclick="refreshAccountsOTP()">Đăng nhập tự động bằng OTP</button>
+              <button id="otpLoginStop" hidden onclick="cancelEmailLogin()">Dừng đăng nhập</button>
+              <button id="mImportButton" class="primary-lg" onclick="addAccount(true)">导入账号</button>
             </div>
           </div>
         </div>
@@ -1319,6 +1326,12 @@
         <div><label for="batchLanguage">Bộ ảnh / ngôn ngữ</label><select id="batchLanguage" onchange="invalidateVideoBatch()"><option value="de">Đức — 1.jpg, 2.jpg…</option><option value="cs">Séc — 1a.jpg, 2a.jpg…</option></select></div>
         <div><label>Thời lượng (giây)</label><input id="batchDuration" type="number" value="5" min="1" max="30" onchange="invalidateVideoBatch()"></div>
         <div><label>Tỷ lệ</label><select id="batchSize" onchange="invalidateVideoBatch()"><option>16:9</option><option>9:16</option><option>1:1</option></select></div>
+      </div>
+      <div style="margin-top:14px">
+        <label><input type="checkbox" id="batchCustomTemplate" onchange="saveBatchTemplate();invalidateVideoBatch()"> Tùy chỉnh câu hướng dẫn gửi Muse</label>
+        <textarea id="batchPromptTemplate" rows="6" maxlength="20000" oninput="saveBatchTemplate();invalidateVideoBatch()"></textarea>
+        <p>Chèn <code>{prompt}</code> ở vị trí nội dung từng prompt trong TXT. Có thể dùng <code>{duration}</code>, <code>{aspect_ratio}</code>, <code>{resolution}</code>, <code>{reference_instruction}</code>, <code>{channel_instruction}</code>. Dùng riêng <code>{prompt}</code> để gửi nguyên văn, không thêm câu mặc định. Bỏ chọn để dùng luồng mặc định.</p>
+        <button type="button" id="batchTemplateReset" onclick="resetBatchTemplate()">Khôi phục mẫu hướng dẫn</button>
       </div>
       <div class="row" style="margin-top:14px;gap:8px">
         <button id="batchCheck" onclick="prepareVideoBatch()">Kiểm tra file</button>
@@ -2656,6 +2669,8 @@ function expiryBadge(a){
 
 /* ================= 账号池 ================= */
 let accounts = [];
+const selectedPoolAccounts=new Set();
+let deletingPoolAccounts=false;
 
 function proxyStatus(account){
   if (!account.proxy) return '';
@@ -2671,6 +2686,9 @@ async function loadPool(){
   try{
     const d = await api('/admin/accounts');
     accounts = d.accounts || [];
+    const known=new Set(accounts.map(a=>a.id));
+    for(const id of selectedPoolAccounts)if(!known.has(id))selectedPoolAccounts.delete(id);
+    updatePoolSelection();
     const st = d.stats || {};
     $('sTotal').textContent = st.total ?? accounts.length;
     $('sOk').textContent    = st.healthy ?? 0;
@@ -2701,7 +2719,7 @@ async function loadPool(){
     }
 
     if (!accounts.length){
-      $('poolBody').innerHTML = '<tr><td colspan="10" class="empty">还没有账号。去「获取 Cookie」页签按三步导入一个</td></tr>';
+      $('poolBody').innerHTML = '<tr><td colspan="11" class="empty">还没有账号。去「获取 Cookie」页签按三步导入一个</td></tr>';
       return;
     }
     $('poolBody').innerHTML = accounts.map(a => {
@@ -2717,6 +2735,7 @@ async function loadPool(){
                   : '';
       const miss = a.essential_ok ? '' : ' <span class="badge bad" title="缺少核心 cookie，无法生成">缺核心</span>';
       return `<tr>
+        <td><input type="checkbox" class="pool-account-select" data-account-id="${a.id}" aria-label="Chọn tài khoản ${esc(a.label)}" ${selectedPoolAccounts.has(a.id)?'checked':''} ${deletingPoolAccounts?'disabled':''} onchange="selectPoolAccount('${a.id}',this.checked)"></td>
         <td><b>${esc(a.label)}</b><div class="mono ellip proxy-summary" title="${esc(a.proxy?.server || '默认网络')}">${esc(a.proxy?.server || '默认网络')}</div>${proxyStatus(a)}</td>
         <td class="mono">${esc(a.id)}</td>
         <td>${badge}${cool}${miss}</td>
@@ -2746,8 +2765,8 @@ async function loadPool(){
     }).join('');
   }catch(e){
     $('poolBody').innerHTML = authOK === false
-      ? '<tr><td colspan="10" class="empty">🔑 请先在右上角填入 API Key 并点「保存」</td></tr>'
-      : `<tr><td colspan="10" class="empty">加载失败：${esc(e.message)}</td></tr>`;
+      ? '<tr><td colspan="11" class="empty">🔑 请先在右上角填入 API Key 并点「保存」</td></tr>'
+      : `<tr><td colspan="11" class="empty">加载失败：${esc(e.message)}</td></tr>`;
   }
 }
 
@@ -2787,6 +2806,17 @@ document.addEventListener('click', closeRowMenus);
 document.addEventListener('keydown', e => { if (e.key === 'Escape') closeRowMenus(); });
 window.addEventListener('scroll', closeRowMenus, true);
 
+function isEmailOtpFile(text){
+  const rows=text.replace(/^\uFEFF/,'').split(/\r?\n/).filter(x=>x.trim()&&!x.trim().startsWith('#'));
+  return rows.length>0&&rows.every(row=>{
+    const fields=row.trim().replace(/\\$/, '').split('|').map(x=>x.trim());
+    if(![2,3].includes(fields.length)||!/^\S+@\S+\.\S+$/.test(fields[0]))return false;
+    try{const u=new URL(fields[fields.length-1].replace(/\\([:/])/g,'$1'));return u.protocol==='https:'&&u.host==='tempmail.plus';}catch{return false;}
+  });
+}
+async function cancelEmailLogin(){
+  try{await api('/admin/email-login/cancel',{method:'POST'});$('accountFileMessage').textContent='Sẽ dừng sau tài khoản đang xử lý.';}catch(e){$('accountFileMessage').textContent=e.message;}
+}
 async function readAccountImportFile(input){
   const file=input.files[0];if(!file)return;
   try{
@@ -2794,33 +2824,47 @@ async function readAccountImportFile(input){
     const text=new TextDecoder('utf-8',{fatal:true}).decode(await file.arrayBuffer()).replace(/^\uFEFF/,'');
     $('mCookie').value=text;
     const count=text.split(/\r?\n/).filter(x=>x.trim()&&!x.trim().startsWith('#')).length;
-    $('accountFileMessage').textContent=`Đã đọc ${count} dòng tài khoản. Bấm Import account để nhập; tài khoản trùng cookie sẽ được bỏ qua.`;
+    const needsLogin=isEmailOtpFile(text);
+    $('mImportButton').textContent=needsLogin?'Đăng nhập OTP & nhập tài khoản':'Import account';
+    $('accountFileMessage').textContent=needsLogin?`Đã nhận ${count} tài khoản chưa có cookie. Bấm Đăng nhập OTP & nhập tài khoản; tool mở hộp thư trong trình duyệt nền, lấy OTP mới rồi thêm vào Pool.`:`Đã đọc ${count} dòng tài khoản. Bấm Import account để nhập; tài khoản trùng cookie sẽ được bỏ qua.`;
   }catch(e){input.value='';$('accountFileMessage').textContent=e.message;}
 }
 async function refreshAccountsOTP(){
   const button=$('otpLoginButton'),message=$('accountFileMessage');
-  button.disabled=true;
+  button.disabled=true;$('mImportButton').disabled=true;$('otpLoginStop').hidden=false;
   try{
-    await api('/admin/email-login',{method:'POST',body:JSON.stringify({text:$('mCookie').value})});
+    const raw=$('mCookie').value;
+    // Also speak the legacy three-column wire format to an already-running server.
+    const text=isEmailOtpFile(raw)?raw.replace(/^\uFEFF/,'').split(/\r?\n/).map(line=>{
+      if(!line.trim()||line.trim().startsWith('#'))return line;
+      const fields=line.trim().replace(/\\$/,'').split('|').map(x=>x.trim());
+      fields[fields.length-1]=fields[fields.length-1].replace(/\\([:/])/g,'$1');
+      if(fields.length===2)fields.splice(1,0,'');
+      return fields.join('|');
+    }).join('\n'):raw;
+    await api('/admin/email-login',{method:'POST',body:JSON.stringify({text})});
     $('mCookie').value='';$('mAccountFile').value='';
     while(true){
       const job=await api('/admin/email-login');
       const success=(job.results||[]).filter(r=>r.ok).length;
       message.textContent=`Đăng nhập ${job.done}/${job.total}; thành công ${success}. ${job.current_label||''}`;
       if(job.status!=='running'){
+        if(job.status==='cancelled')message.textContent+=' Đã dừng.';
+        await loadPool();
         message.textContent+=' '+(job.results||[]).map(r=>`${r.label}: ${r.ok?(r.workspace==='assigned'?'hợp lệ':r.workspace==='checkpoint_required'?'cần xác minh trên Muse':'workspace tạm chưa khả dụng'):r.reason}`).join('; ');
         break;
       }
       await new Promise(resolve=>setTimeout(resolve,3000));
     }
   }catch(e){message.textContent=e.message;}
-  finally{button.disabled=false;}
+  finally{button.disabled=false;$('mImportButton').disabled=false;$('otpLoginStop').hidden=true;}
 }
 async function addAccount(fromManual){
   const labelEl = $(fromManual ? 'mLabel' : 'newLabel');
   const ckEl    = $(fromManual ? 'mCookie' : 'newCookie');
   const label = labelEl.value.trim();
   const raw = ckEl.value.trim();
+  if(fromManual&&isEmailOtpFile(raw))return refreshAccountsOTP();
   if (!raw) return toast('请先粘贴 Cookie', 'warn');
   const lines = raw.split('\n').map(s => s.trim()).filter(Boolean);
   const body = {batch: raw, label: label};
@@ -3003,6 +3047,47 @@ async function updateCookies(id){
   }catch(e){ toast('更新失败：' + e.message, 'bad'); }
 }
 
+function updatePoolSelection(){
+  const count=accounts.filter(a=>selectedPoolAccounts.has(a.id)).length;
+  $('poolSelectedCount').textContent=`Đã chọn ${count}/${accounts.length} tài khoản`;
+  $('poolSelectAll').checked=accounts.length>0&&count===accounts.length;
+  $('poolSelectAll').indeterminate=count>0&&count<accounts.length;
+  $('poolSelectAll').disabled=deletingPoolAccounts||!accounts.length;
+  $('poolDeleteSelected').disabled=deletingPoolAccounts||!count;
+  $('poolDeleteAll').disabled=deletingPoolAccounts||!accounts.length;
+  document.querySelectorAll('.pool-account-select').forEach(el=>{
+    el.checked=selectedPoolAccounts.has(el.dataset.accountId);el.disabled=deletingPoolAccounts;
+  });
+}
+function selectPoolAccount(id,checked){
+  if(deletingPoolAccounts)return;
+  if(checked)selectedPoolAccounts.add(id);else selectedPoolAccounts.delete(id);
+  updatePoolSelection();
+}
+function selectAllPoolAccounts(checked){
+  if(deletingPoolAccounts)return;
+  for(const a of accounts){if(checked)selectedPoolAccounts.add(a.id);else selectedPoolAccounts.delete(a.id);}
+  updatePoolSelection();
+}
+async function deletePoolAccounts(all){
+  if(deletingPoolAccounts)return;
+  const targets=accounts.filter(a=>all||selectedPoolAccounts.has(a.id));
+  if(!targets.length)return;
+  if(!confirm(`Xóa ${all?'TOÀN BỘ ':''}${targets.length} tài khoản khỏi Account Pool? Không thể hoàn tác. Video và lịch sử tác vụ được giữ nguyên.`))return;
+  deletingPoolAccounts=true;updatePoolSelection();
+  let deleted=0;const errors=[];
+  try{
+    for(const account of targets){
+      try{await api(`/admin/accounts/${account.id}`,{method:'DELETE'});selectedPoolAccounts.delete(account.id);deleted++;}
+      catch(e){errors.push(`${account.label}: ${e.message}`);}
+      $('poolSelectedCount').textContent=`Đã xóa ${deleted}/${targets.length} tài khoản…`;
+    }
+  }finally{
+    deletingPoolAccounts=false;await loadPool();updatePoolSelection();
+    $('poolSelectedCount').textContent=`Đã xóa ${deleted}/${targets.length}.`+(errors.length?' Chưa xóa: '+errors.join('; '):'');
+  }
+}
+
 async function delAcc(id, label){
   if (!confirm(`确定删除账号「${label}」？此操作不可撤销。`)) return;
   try{
@@ -3066,6 +3151,8 @@ function getFilteredTasks(){
   });
 
   list.sort((a, b) => {
+    const active=x=>['queued','processing'].includes(_normTaskStatus(x.status))?1:0;
+    if(active(a)!==active(b))return active(b)-active(a);
     const da = a.created_at || 0, db = b.created_at || 0;
     return taskSortDesc ? (db - da) : (da - db);
   });
@@ -3567,6 +3654,18 @@ async function runVideo(){
 }
 
 /* Local batch checkpoints hold prompts and task IDs, never API keys or image bytes. */
+const DEFAULT_BATCH_TEMPLATE='{reference_instruction}：生成一个严格{aspect_ratio}的视频（{resolution}，时长严格为 {duration} 秒）：{prompt}，{channel_instruction}';
+function saveBatchTemplate(){
+  localStorage.setItem('muse2api.batchPromptTemplate',JSON.stringify({enabled:$('batchCustomTemplate').checked,text:$('batchPromptTemplate').value}));
+}
+function resetBatchTemplate(){
+  $('batchPromptTemplate').value=DEFAULT_BATCH_TEMPLATE;saveBatchTemplate();invalidateVideoBatch();
+}
+try{
+  const saved=JSON.parse(localStorage.getItem('muse2api.batchPromptTemplate')||'null');
+  $('batchPromptTemplate').value=saved?.text??DEFAULT_BATCH_TEMPLATE;
+  $('batchCustomTemplate').checked=Boolean(saved?.enabled);
+}catch{$('batchPromptTemplate').value=DEFAULT_BATCH_TEMPLATE;}
 let videoBatch = null, videoBatchRunning = false, videoBatchStop = false, videoBatchZipDownloading = false;
 function parseVideoPrompts(text, mode){
   const source = text.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n').trim();
@@ -3585,7 +3684,7 @@ function invalidateVideoBatch(){
   $('batchRows').replaceChildren();
 }
 function batchControls(running){
-  for(const id of ['batchPrompts','batchImages','batchSplit','batchLanguage','batchDuration','batchSize','batchCheck']) $(id).disabled=running;
+  for(const id of ['batchPrompts','batchImages','batchSplit','batchLanguage','batchDuration','batchSize','batchCheck','batchCustomTemplate','batchPromptTemplate','batchTemplateReset']) $(id).disabled=running;
   $('batchStart').disabled=running || !videoBatch;
   $('batchStop').disabled=!running;
 }
@@ -3629,6 +3728,8 @@ async function prepareVideoBatch(){
     const text=new TextDecoder('utf-8',{fatal:true}).decode(await txt.arrayBuffer());
     const prompts=parseVideoPrompts(text,$('batchSplit').value);
     const duration=Number($('batchDuration').value),size=$('batchSize').value;
+    const promptTemplate=$('batchCustomTemplate').checked?$('batchPromptTemplate').value:null;
+    if(promptTemplate!==null&&!promptTemplate.includes('{prompt}'))throw Error('Mẫu hướng dẫn phải có {prompt}.');
     if(!Number.isInteger(duration)||duration<1||duration>30) throw Error('Thời lượng cần là số nguyên 1–30 giây.');
     const imageSuffix=$('batchLanguage').value==='cs'?'a':'';
     const byNumber=new Map();
@@ -3651,7 +3752,7 @@ async function prepareVideoBatch(){
       hashes.push(await batchDigest(await file.arrayBuffer()));
       rows.push({number:i+1,prompt:prompts[i],imageName:file.name,file,taskId:null,status:'pending',error:'',selected:true});
     }
-    const fingerprint=await batchDigest(new TextEncoder().encode(JSON.stringify({prompts,hashes,duration,size,...(imageSuffix?{imageSuffix}: {})})));
+    const fingerprint=await batchDigest(new TextEncoder().encode(JSON.stringify({prompts,hashes,duration,size,...(promptTemplate!==null?{promptTemplate}:{}),...(imageSuffix?{imageSuffix}: {})})));
     const storageKey='muse2api.videoBatch.'+fingerprint;
     const previous=JSON.parse(localStorage.getItem(storageKey)||'null');
     if(previous){
@@ -3662,19 +3763,22 @@ async function prepareVideoBatch(){
         if(row.status==='submitting'&&!row.taskId){row.status='unknown';row.error='Lần gửi cũ chưa rõ kết quả. Đối chiếu Task records; không tự gửi trùng.';}
       });
     }
-    videoBatch={fingerprint,storageKey,rows,duration,size,imageSuffix};
-    try{
+    videoBatch={fingerprint,storageKey,rows,duration,size,imageSuffix,promptTemplate};
+    if(promptTemplate===null)try{
       const response=await fetch('/v1/video-batch/lookup',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+KEY},body:JSON.stringify({items:rows.map(r=>({prompt:r.prompt,output_name:r.number+imageSuffix+'.mp4'}))})});
       if(response.ok){const data=await response.json();for(const result of data.videos||[]){const row=rows.find(r=>r.prompt===result.prompt&&r.number+imageSuffix+'.mp4'===result.output_name);if(row&&['pending','failed','unknown','completed'].includes(row.status)){row.taskId=result.id;row.status='completed';row.selected=false;row.error='';}}}
     }catch{}
+    // Browser storage is a resume hint; the server owns every task status.
+    await syncVideoBatchStatus(true);
     const labels=rows.filter(r=>r.taskId).map(r=>({task_id:r.taskId,prompt:r.prompt,output_name:r.number+imageSuffix+'.mp4'}));
     if(labels.length){try{await fetch('/v1/video-batch/labels',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+KEY},body:JSON.stringify({items:labels})});}catch{}}
     saveVideoBatch();renderVideoBatch();$('batchStart').disabled=false;
   }catch(e){videoBatch=null;$('batchMessage').textContent='Không thể bắt đầu: '+e.message;}
   finally{$('batchCheck').disabled=false;}
 }
-function retryFailedVideoBatch(){
+async function retryFailedVideoBatch(){
   if(!videoBatch||videoBatchRunning) return;
+  await syncVideoBatchStatus(true);
   if(!confirm('Chỉ tạo lại các video máy chủ đã báo failed? Các video thành công được giữ nguyên.')) return;
   for(const row of videoBatch.rows) if(row.status==='failed'){
     row.taskId=null;row.status='pending';row.error='';row.selected=true;
@@ -3701,8 +3805,35 @@ function stopVideoBatch(){
 }
 async function batchPoll(taskId){
   const response=await fetch('/v1/videos/'+encodeURIComponent(taskId),{headers:{Authorization:'Bearer '+KEY},signal:AbortSignal.timeout(30000)});
-  if(!response.ok) throw Error('Kiểm tra tác vụ HTTP '+response.status+'; bấm Tiếp tục để thử lại.');
+  if(!response.ok){const error=Error('Kiểm tra tác vụ HTTP '+response.status+'; bấm Tiếp tục để thử lại.');error.status=response.status;throw error;}
   return response.json();
+}
+function applyBatchTaskStatus(row,task){
+  const status=_normTaskStatus(task.status);
+  row.status=status==='succeeded'?'completed':status;
+  row.error=task.error||'';
+  row.accountLabel=task.account_label||task.account||'';row.attempt=task.attempt;
+  if(row.status==='completed')row.selected=false;
+}
+let videoBatchSyncing=false;
+async function syncVideoBatchStatus(all=false){
+  if(!videoBatch||videoBatchRunning||videoBatchSyncing)return;
+  const batch=videoBatch;videoBatchSyncing=true;
+  try{
+    await Promise.all(batch.rows.filter(r=>r.taskId&&(all||['queued','processing','running','unknown'].includes(r.status))).map(async row=>{
+      const id=row.taskId;
+      try{
+        const task=await batchPoll(id);
+        if(videoBatch!==batch||row.taskId!==id)return;
+        applyBatchTaskStatus(row,task);
+      }catch(e){
+        if(videoBatch!==batch||row.taskId!==id)return;
+        if(e.status===404){row.status='unknown';row.error='Máy chủ không còn mã tác vụ này. Đối chiếu kết quả trước khi tạo lại; không tự gửi trùng.';}
+        else row.error='Chưa đồng bộ được trạng thái: '+e.message;
+      }
+    }));
+    if(videoBatch===batch){saveVideoBatch();renderVideoBatch();}
+  }finally{videoBatchSyncing=false;}
 }
 async function processBatchVideoRow(row,group){
   try{
@@ -3714,7 +3845,7 @@ async function processBatchVideoRow(row,group){
         if(videoBatchStop) return;
         row.status='submitting';saveVideoBatch();renderVideoBatch();
         try{
-          const response=await fetch('/v1/videos',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+KEY},body:JSON.stringify({prompt:row.prompt,images:[{url:image}],duration:videoBatch.duration,size:videoBatch.size,video_group:group,output_name:row.number+videoBatch.imageSuffix+'.mp4'}),signal:AbortSignal.timeout(120000)});
+          const response=await fetch('/v1/videos',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+KEY},body:JSON.stringify({prompt:row.prompt,...(videoBatch.promptTemplate!=null?{prompt_template:videoBatch.promptTemplate}:{}),images:[{url:image}],duration:videoBatch.duration,size:videoBatch.size,video_group:group,output_name:row.number+videoBatch.imageSuffix+'.mp4'}),signal:AbortSignal.timeout(120000)});
           if(!response.ok){
             // 5xx may occur after the server accepted the request: require reconciliation.
             if(response.status<500){row.status='pending';saveVideoBatch();}
@@ -3734,8 +3865,7 @@ async function processBatchVideoRow(row,group){
         let task;
         try{task=await batchPoll(row.taskId);failures=0;}
         catch(e){row.error=e.message;saveVideoBatch();renderVideoBatch();if(++failures>=6) throw e;await new Promise(r=>setTimeout(r,4000));continue;}
-        row.status=['completed','succeeded'].includes(task.status)?'completed':task.status==='failed'?'failed':'processing';
-        row.error=task.error||'';row.accountLabel=task.account_label||task.account||'';row.attempt=task.attempt;if(row.status==='completed')row.selected=false;saveVideoBatch();renderVideoBatch();
+        applyBatchTaskStatus(row,task);saveVideoBatch();renderVideoBatch();
         if(row.status==='completed'||row.status==='failed') break;
         await new Promise(r=>setTimeout(r,4000));
       }
@@ -3746,9 +3876,12 @@ async function runVideoBatch(){
   videoBatchRunning=true;videoBatchStop=false;batchControls(true);
   let failure='';
   try{
-    for(let start=0;start<videoBatch.rows.length && !videoBatchStop;start+=6){
+    // Pack remaining work BEFORE slicing: scattered retries must fill all six slots.
+    // Original row numbers, task IDs and output filenames are never renumbered.
+    const work=videoBatch.rows.filter(row=>row.selected!==false&&!['completed','failed'].includes(row.status));
+    for(let start=0;start<work.length && !videoBatchStop;start+=6){
       const group=videoBatch.fingerprint+':'+Math.floor(start/12);
-      const results=await Promise.allSettled(videoBatch.rows.slice(start,start+6).filter(row=>row.selected!==false).map(row=>processBatchVideoRow(row,group)));
+      const results=await Promise.allSettled(work.slice(start,start+6).map(row=>processBatchVideoRow(row,group)));
       const failed=results.find(r=>r.status==='rejected');
       if(failed)throw failed.reason;
     }
@@ -3949,6 +4082,7 @@ function refreshAll(){ loadStatus(); loadPool(); loadApikey(); loadRepoStatus(fa
 refreshAll();
 setInterval(() => {
   loadStatus(); loadPool();
+  syncVideoBatchStatus();
   if ($('tab-tasks').classList.contains('active')) loadTasks();
 }, 8000);
 setInterval(() => {

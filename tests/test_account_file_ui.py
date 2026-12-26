@@ -22,6 +22,13 @@ with sync_playwright() as p:
  page.wait_for_function('document.getElementById("accountFileMessage").textContent.includes("Hoàn tất")')
  assert len(requests)==1 and requests[0]['batch']==raw.replace('\r\n','\n')
  assert page.locator('#mCookie').input_value()==''
+ extended='three@example.invalid|password-fixture|NO_2FA|code-fixture|0B|uses:0/30|rem:3|vm:RUNNING|'+json.dumps([{'name':'hatch_sess','value':'fixture%3Awith|pipe','domain':'.muse.ai'}])
+ page.locator('#mAccountFile').set_input_files({'name':'new-format.txt','mimeType':'text/plain','buffer':extended.encode()})
+ page.wait_for_function('document.getElementById("accountFileMessage").textContent.includes("1 dòng")')
+ page.locator('button[onclick="addAccount(true)"]').click()
+ page.wait_for_function('document.getElementById("accountFileMessage").textContent.includes("Hoàn tất")')
+ assert requests[-1]['batch']==extended and len(requests)==2
+ assert page.locator('#mCookie').input_value()==''
  assert not errors,errors
  b.close()
 print('PASS: TXT upload, BOM/CRLF, supplier format unchanged, explicit import, success count and clearing credentials.')

@@ -38,6 +38,38 @@ from proxy import HTTPProxyRelay, request_proxy_context
 
 log = logging.getLogger("muse2api")
 
+# Background automation needs video bytes/metadata, never preview playback.
+# Preserve src, loading and fetch so attachment detection/download still work.
+VIDEO_PREVIEW_GUARD_JS = r"""(() => {
+  if (window.__muse2apiVideoPreviewGuard) return;
+  window.__muse2apiVideoPreviewGuard = true;
+  const stop = video => {
+    if (!(video instanceof HTMLVideoElement)) return;
+    if (video.autoplay) video.autoplay = false;
+    if (!video.paused) video.pause();
+  };
+  const originalPlay = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function(...args) {
+    if (this instanceof HTMLVideoElement) {
+      stop(this);
+      return Promise.resolve();
+    }
+    return originalPlay.apply(this, args);
+  };
+  document.addEventListener('play', event => stop(event.target), true);
+  const scan = node => {
+    stop(node);
+    if (node.querySelectorAll) node.querySelectorAll('video').forEach(stop);
+  };
+  new MutationObserver(records => {
+    for (const record of records) {
+      if (record.type === 'attributes') stop(record.target);
+      else record.addedNodes.forEach(scan);
+    }
+  }).observe(document, {subtree:true, childList:true, attributes:true, attributeFilter:['autoplay']});
+  scan(document);
+})();"""
+
 ATT_SEL = '[data-testid^="hatch-chat-attachment-presentation-"]'
 # 参考素材上限对齐 muse.ai 网页端（maxFilesPerUpload=10 / maxFileSize=40 MiB /
 # maxVideoDurationSeconds=120）。常量名沿用 *_IMAGES，但统计的是全部素材。
@@ -385,7 +417,7 @@ class MuseEngine:
                 "--headless=new", "--no-sandbox", "--disable-gpu",
                 "--disable-dev-shm-usage", "--disable-background-networking",
                 "--no-first-run", "--no-default-browser-check",
-                "--autoplay-policy=no-user-gesture-required",
+                "--autoplay-policy=document-user-activation-required",
                 "--window-size=1440,2400",
                 f"--remote-debugging-port={self.cfg.cdp_port}",
                 "--remote-allow-origins=*",
@@ -565,6 +597,8 @@ class MuseEngine:
             page.send("Network.enable")
             page.send("Page.enable")
             page.send("Runtime.enable")
+            page.send("Page.addScriptToEvaluateOnNewDocument", {"source": VIDEO_PREVIEW_GUARD_JS})
+            page.js(VIDEO_PREVIEW_GUARD_JS)
             page.send("Browser.setDownloadBehavior", {
                 "behavior": "allow", "downloadPath": self._new_download_dir(),
                 "browserContextId": ctx_id,
@@ -1372,6 +1406,11 @@ class MuseEngine:
     _ATT_JS = (
         "(function(){"
         "var list = []; var seen = new Set();"
+        "function filePath(el){"
+        " var f=el[Object.keys(el).find(k=>k.startsWith('__reactFiber'))];"
+        " for(var i=0;f&&i<6;i++,f=f.return){var p=f.memoizedProps||{};var values=[p.src,p.path,p.filePath,p.file?.path,p.resource?.path,...(p.videoSources||[])];"
+        r" for(var x of values)if(typeof x==='string'&&/^sandbox:\/\/workspace\//.test(x)&&/\.(mp4|webm|mov)$/i.test(x))return x.slice(10); }return '';"
+        "}"
         "function addEl(el, tid){"
         "  if(!el || seen.has(el)) return;"
         "  seen.add(el);"
@@ -1381,13 +1420,13 @@ class MuseEngine:
         "  var playButton=el.matches('button[aria-label^=\"Play video\"],button[data-pel-click=\"video_play_pause\"]') ? el : el.querySelector('button[aria-label^=\"Play video\"],button[data-pel-click=\"video_play_pause\"]');"
         "  var isVid = (tid || '').includes('video') || !!v || !!playButton;"
         "  var primary = isVid ? (v || img) : (img || v);"
-        "  var src = primary ? (primary.currentSrc || primary.src || '') : '';"
+        "  var fp=filePath(el); var src = primary ? (primary.currentSrc || primary.src || '') : (fp ? 'sandbox://'+fp : '');"
         "  var wrap = el.matches('[data-hatch-video-wrapper]') ? el : el.querySelector('[data-hatch-video-wrapper]');"
         "  if(src && !seen.has(src)){"
         "    seen.add(src);"
         "    list.push({"
         "      tid: tid || el.getAttribute('data-testid') || (isVid ? 'video' : 'image'),"
-        "      hasVideo: !!v,"
+        "      filePath: fp, hasVideo: !!v,"
         "      hasImg: !!img,"
         "      src: src,"
         "      vSrc: v ? (v.currentSrc || v.src || '') : '',"
@@ -1406,6 +1445,7 @@ class MuseEngine:
         "  if(s && !s.includes('avatar') && !s.includes('emoji')) addEl(m.parentElement || m, 'agent-media');"
         "});"
         "document.querySelectorAll('[data-hatch-video-wrapper],button[aria-label^=\"Play video\"],button[data-pel-click=\"video_play_pause\"]').forEach(function(b){addEl(b,'video-play-button');});"
+        r"document.querySelectorAll('button[aria-label^=\"Open \"],a[download]').forEach(function(b){if(/\.(mp4|webm|mov)$/i.test(b.getAttribute('aria-label')||b.getAttribute('download')||''))addEl(b,'video-file');});"
         "return JSON.stringify(list);"
         "})()"
     )
@@ -1570,22 +1610,34 @@ class MuseEngine:
         atts = self.attachments()
         return atts[-1] if atts else None
 
+    _SCROLL_BOTTOM_JS = r"""(function(){
+        // Read geometry before style; most chat nodes cannot scroll at all.
+        // No caching: new/virtualized scroll containers are still detected each poll.
+        var els=[...document.querySelectorAll('*')].filter(function(e){
+            if(!(e.scrollHeight>e.clientHeight+100))return false;
+            var s=getComputedStyle(e);
+            return s.overflowY==='auto'||s.overflowY==='scroll';
+        });
+        els.sort(function(a,b){return b.scrollHeight-a.scrollHeight;});
+        var changed=false;
+        function bottom(e){
+            if(e && e.scrollHeight-e.clientHeight-e.scrollTop>1){
+                e.scrollTop=e.scrollHeight;changed=true;
+            }
+        }
+        bottom(els[0]);bottom(document.scrollingElement||document.body);
+        var el=document.querySelector('textarea');
+        if(el){
+            var r=el.getBoundingClientRect();
+            if(changed||r.top<0||r.bottom>innerHeight)el.scrollIntoView({block:'end'});
+        }
+        return 1;
+    })()"""
+
     def _scroll_bottom(self):
-        """滚到聊天底部。muse.ai 的聊天滚动容器是内层 div（不是 document），
-        虚拟列表按滚动位置渲染节点 —— 不滚到底，新消息根本不在 DOM 里。"""
+        """Keep virtualized chat visible without repeated style reads/scroll events."""
         try:
-            self.page.js(
-                "(function(){"
-                "var els=[...document.querySelectorAll('*')].filter(function(e){"
-                "var s=getComputedStyle(e);"
-                "return (s.overflowY==='auto'||s.overflowY==='scroll')"
-                "&&e.scrollHeight>e.clientHeight+100;});"
-                "els.sort(function(a,b){return b.scrollHeight-a.scrollHeight;});"
-                "if(els[0])els[0].scrollTop=els[0].scrollHeight;"
-                "var s=document.scrollingElement||document.body;"
-                "s.scrollTop=s.scrollHeight;"
-                "var el=document.querySelector('textarea');"
-                "if(el)el.scrollIntoView({block:'end'});return 1;})()")
+            self.page.js(self._SCROLL_BOTTOM_JS)
         except Exception:  # noqa: BLE001
             pass
 
@@ -1635,6 +1687,7 @@ class MuseEngine:
                         or bool(v_src)
                         or src.endswith((".mp4", ".webm", ".mov"))
                         or bool(a.get("videoWrapper"))
+                        or bool(a.get("filePath"))
                     )
                 else:
                     is_match = ("image" in tid) or (not has_video and not src.endswith((".mp4", ".webm", ".mov")))
@@ -1648,6 +1701,11 @@ class MuseEngine:
                 w = att.get("w", 0) or 0
                 h = att.get("h", 0) or 0
                 # 视频任务禁止用封面 src 冒充成品；无 vSrc 时仅接受显式视频后缀的 src
+                if (expect == "video" and att.get("filePath") and att["filePath"] not in baseline_sources and src not in baseline_sources
+                    and time.time()-t_start >= 15 and time.time() >= viewer_retry_at):
+                    viewer_retry_at=time.time()+30
+                    recovered=self._read_existing_video_file(att["filePath"], deadline)
+                    if recovered:return {"recovered_file": recovered}
                 if expect == "video":
                     check_src = v_src if v_src else (
                         src if src.endswith((".mp4", ".webm", ".mov")) else ""
@@ -1720,15 +1778,10 @@ class MuseEngine:
             # or an uploaded reference/placeholder is still counted as an attachment.
             # Inspect only the NEW assistant reply, never old chat text or the user prompt.
             if cur_cnt > base_agent_cnt and self._media_quota_exhausted(cur_txt):
-                if cur_txt == quota_last:
-                    quota_stable += 1
-                else:
-                    quota_last, quota_stable = cur_txt, 0
-                if quota_stable >= 3 and elapsed > 5.0:
-                    clean = self._clean_model_text(cur_txt)
-                    raise MuseQuotaExhaustedError(f"账号视频/媒体额度已耗尽: {clean}")
-            else:
-                quota_last, quota_stable = "", 0
+                # A single explicit limit reply is enough. Never wait for a
+                # counter threshold, repeated failures, or the Stop spinner.
+                clean = self._clean_model_text(cur_txt)
+                raise MuseQuotaExhaustedError(f"账号视频/媒体额度已耗尽: {clean}")
 
             # COOL AI 2026-11-08：发出 25 秒后模型毫无回复、输入框里还留着附件 / 文字 = 这条消息没发出去。
             # 补点一次发送；60 秒仍没发出就报错，交给外层换号重试（以前要干等到总超时 10 分钟）。
@@ -1986,6 +2039,8 @@ class MuseEngine:
         r"返回了?限额|仍在耗尽周期|仍在同一额度周期|没有重复探额度|不再重复探额度|"
         r"(?:rolling\s*24[\s-]*h(?:our)?|daily|24[\s-]*h(?:our)?)\s*(?:video\s*)?(?:quota|limit|allowance|credits?)\s*(?:is\s*)?(?:exhausted|reached|used\s*up|exceeded|depleted)|"
         r"\bvideo_(?:daily|weekly)_budget_exhausted\b|"
+        r"(?:đã\s+)?(?:chạm|đạt|vượt)\s+(?:quá\s+)?giới hạn[^.\n]{0,50}(?:theo giờ|trong giờ|giờ này)|"
+        r"(?:bị chặn|bị từ chối|chưa tạo được|không tạo được)[^.\n]{0,100}giới hạn\s+(?:tạo\s+)?video\s+(?:theo giờ|trong giờ|mỗi giờ)|"
         r"(?:hạn mức|giới hạn|lượt tạo|lượt video)[^.\n]{0,70}(?:đã hết|dùng hết|sử dụng hết|cạn|đạt giới hạn)|"
         r"(?:đã dùng hết|đã sử dụng hết|hết)[^.\n]{0,40}(?:hạn mức|lượt tạo video|lượt video)|"
         r"quota\s*(?:is\s*)?(?:exhausted|exceeded|reached|depleted|used\s*up)|"
@@ -2723,7 +2778,7 @@ class MuseEngine:
     def _generate_attached(self, prompt: str, expect: str, deadline: float,
                            on_progress, stop_event, upload_hashes: set) -> dict:
         atts_before = self.attachments()
-        baseline_sources = {a.get(k) for a in atts_before for k in ("src", "vSrc", "iSrc") if a.get(k)}
+        baseline_sources = {a.get(k) for a in atts_before for k in ("src", "vSrc", "iSrc", "filePath") if a.get(k)}
         base = atts_before[-1] if atts_before else {}
         baseline_src = base.get("src") or ""
         base_agent_cnt = self._agent_count()
@@ -2747,6 +2802,8 @@ class MuseEngine:
                 detail = f"。最后回复: {last_reply}" if last_reply else ""
                 raise MuseGenerationError("等待生成超时，未出现新的生成结果" + detail)
 
+            if att.get("recovered_file"):
+                return att["recovered_file"]
             try:
                 data = mime = url = None
                 selected_src = (att.get("vSrc") if expect == "video" else None) or att.get("src") or ""
@@ -2815,6 +2872,49 @@ class MuseEngine:
                 if att.get("viewer"):
                     self._close_viewer()
         raise MuseGenerationError("页面只返回了本次上传的参考素材，未出现新的生成结果")
+
+    def _read_existing_video_file(self, remote_path: str, deadline: float) -> dict | None:
+        """Read the exact file advertised by the current result card; never starts generation."""
+        if (not remote_path.startswith("workspace/") or ".." in remote_path.split("/")
+            or not remote_path.lower().endswith((".mp4", ".webm", ".mov"))):
+            return None
+        def rpc(method, args):
+            if time.time() >= deadline:raise TimeoutError("delivery deadline")
+            js=r"""(async()=>{
+              let el=document.querySelector('textarea')||document.body;
+              let f=el[Object.keys(el).find(k=>k.startsWith('__reactFiber'))],transport=null;
+              for(let i=0;f&&i<180;i++,f=f.return){let v=f.memoizedProps?.value;
+                if(v&&typeof v.sendRequest==='function'&&'gatewayUrl'in v){transport=v;break;}}
+              if(!transport?.isReady)throw Error('File transport unavailable');
+              return JSON.stringify(await Promise.race([transport.sendRequest(%s,%s),
+                new Promise((_,reject)=>setTimeout(()=>reject(Error('File read timeout')),15000))]));
+            })()""" % (json.dumps(method), json.dumps(args))
+            raw=self.page.js(js,await_promise=True,timeout=min(20,max(1,deadline-time.time())))
+            return json.loads(raw)
+        target=None
+        try:
+            stat=rpc('fs.stat',{'path':remote_path});size=stat.get('size')
+            if not isinstance(size,int) or not 0<size<=256*1024*1024:return None
+            os.makedirs(self.cfg.media_dir,exist_ok=True)
+            ext=os.path.splitext(remote_path)[1].lower();name=uuid.uuid4().hex+ext
+            target=os.path.join(self.cfg.media_dir,name);offset=0
+            with open(target,'wb') as dst:
+                while offset<size:
+                    result=rpc('fs.read',{'path':remote_path,'offset':offset,'len':min(524288,size-offset)})
+                    data=base64.b64decode(result['data_base64'],validate=True)
+                    if not data or len(data)!=result.get('len') or offset+len(data)>size:
+                        raise MuseGenerationError('Incomplete video file read')
+                    dst.write(data);offset+=len(data)
+            probe=subprocess.run(['ffprobe','-v','error','-show_streams','-show_format','-of','json',target],
+                                 capture_output=True,text=True,timeout=15,check=True)
+            info=json.loads(probe.stdout);video=next(x for x in info['streams'] if x.get('codec_type')=='video')
+            if float(info['format']['duration'])<=0:raise MuseGenerationError('Invalid video duration')
+            return dict(path=target,filename=name,size=size,ext=ext,mime='video/mp4',kind='video',
+                        via='existing-file',w=video['width'],h=video['height'])
+        except Exception as exc:
+            if target and os.path.exists(target):os.remove(target)
+            log.warning('Read existing video file failed (%s); continue delivery checks',type(exc).__name__)
+            return None
 
     @staticmethod
     def _pick_ext(mime: str, url: str, expect: str) -> str:

@@ -27,7 +27,7 @@ from typing import Any
 
 import asyncio
 import copy
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import base64
 import collections
 import binascii
@@ -657,6 +657,15 @@ class ImageRequest(BaseModel):
 
 class VideoRequest(BaseModel):
     prompt: str
+    prompt_template: str | None = Field(default=None, max_length=20000)
+
+    @field_validator("prompt_template")
+    @classmethod
+    def require_prompt_placeholder(cls, value):
+        if value is not None and "{prompt}" not in value:
+            raise ValueError("Mẫu hướng dẫn phải có {prompt}; dùng riêng {prompt} để gửi nguyên văn")
+        return value
+
     video_group: str | None = Field(default=None, max_length=96, pattern=r"^[A-Za-z0-9:_-]+$")
     output_name: str | None = Field(default=None, pattern=r"^[1-9][0-9]{0,3}a?\.mp4$")
     model: str = "muse-video"
@@ -1175,6 +1184,18 @@ def build_video_prompt(r: VideoRequest, kinds: list[str] | None = None) -> str:
     gen_word = "图生视频" if all(k == "image" for k in kinds) else "视频"
     is_vertical = any(k in ar or k in sz for k in ("9:16", "9/16", "portrait", "竖屏", "720x1280", "1080x1920"))
 
+    if r.prompt_template is not None:
+        values = {
+            "prompt": r.prompt, "duration": str(dur),
+            "aspect_ratio": r.aspect_ratio or r.size or "9:16",
+            "resolution": r.resolution or ("720x1280" if is_vertical else "1280x720"),
+            "reference_instruction": reference_instruction if has_ref else "Create a new text-to-video clip without using historical images",
+            "channel_instruction": "通道要求：请直接使用 Muse 内置通道按上述 brief 生成并交付成品视频文件，无需再向我确认通道或 MuseGate 连接，也不要只记待生成清单",
+        }
+        # Single pass: braces inside the TXT prompt are never interpreted as placeholders.
+        return re.sub(r"\{(prompt|duration|aspect_ratio|resolution|reference_instruction|channel_instruction)\}",
+                      lambda match: values[match.group(1)], r.prompt_template)
+
     parts = []
     if is_vertical:
         if has_ref:
@@ -1220,14 +1241,32 @@ def parse_cookie_text(text: str) -> dict[str, str]:
     text = (text or "").strip()
     if not text:
         return {}
-    if text.startswith("{"):
-        import json
+    if text.startswith(("{", "[")):
         try:
             obj = json.loads(text)
-            if isinstance(obj, dict):
-                return {str(k): str(v) for k, v in obj.items()}
-        except Exception:  # noqa: BLE001
-            pass
+        except (ValueError, TypeError):
+            return {}
+        if isinstance(obj, dict) and isinstance(obj.get("cookies"), list):
+            obj = obj["cookies"]
+        if isinstance(obj, list):
+            selected = {}
+            for cookie in obj:
+                if not isinstance(cookie, dict):return {}
+                domain = str(cookie.get("domain") or "").lower()
+                if domain not in ("", ".muse.ai", "muse.ai"):continue
+                if cookie.get("path", "/") not in ("", "/"):continue
+                name,value = cookie.get("name"),cookie.get("value")
+                if not isinstance(name,str) or not name or not isinstance(value,str):return {}
+                # Prefer host-specific credentials over a duplicate domain cookie.
+                priority = 1 if domain == "muse.ai" else 0
+                if name not in selected or priority > selected[name][0]:
+                    selected[name]=(priority,value)
+                elif priority == selected[name][0] and value != selected[name][1]:
+                    raise ValueError("Cookie JSON có tên trùng và giá trị xung đột; cần xuất lại cookie")
+            return {name:item[1] for name,item in selected.items()}
+        if isinstance(obj, dict):
+            return {str(k): str(v) for k, v in obj.items()}
+        return {}
     out: dict[str, str] = {}
     for part in re.split(r"[;\n]+", text):
         part = part.strip()
@@ -1241,13 +1280,14 @@ def parse_cookie_text(text: str) -> dict[str, str]:
 
 
 def parse_batch(text: str) -> list[tuple[str, dict]]:
-    """Plain cookies, label|cookies, or supplier ID|email|OTP URL|cookies.
+    """Plain cookies, label|cookies, old ID|email|OTP URL|cookies,
+    or new email|inbox URL|opaque credential|cookies.
 
     Email and OTP URLs are not stored or passed to the cookie parser.
     Percent-encoded cookie values remain byte-for-byte unchanged.
     """
     text = (text or '').lstrip('\ufeff').strip()
-    if text.startswith('{'):
+    if text.startswith(('{','[')):
         cookies = parse_cookie_text(text)
         if cookies:return [('', cookies)]
         raise ValueError('Không đọc được JSON cookie.')
@@ -1257,12 +1297,18 @@ def parse_batch(text: str) -> list[tuple[str, dict]]:
         if not line or line.startswith('#'):continue
         label, body = '', line
         parts = line.split('|')
-        supplier = len(parts) >= 3 and '@' in parts[1]
+        email_field=lambda value: bool(re.fullmatch(r'[^\s@|=]+@[^\s@|=]+\.[^\s@|=]+',value.strip()))
+        new_supplier=len(parts)>=3 and email_field(parts[0])
+        supplier = len(parts) >= 3 and (new_supplier or email_field(parts[1]))
         if supplier:
             if len(parts) < 4:
                 raise ValueError(f'Dòng {number}: thiếu phần cookie sau thông tin tài khoản.')
-            label = parts[0].strip()
-            body = '|'.join(parts[3:]).strip()
+            # New supplier: email | inbox URL | opaque credential/code | cookies.
+            # Never use the opaque field (possibly a password) or email as a label.
+            label = ('Muse-'+hashlib.sha256(parts[0].strip().lower().encode()).hexdigest()[:10]) if new_supplier else parts[0].strip()
+            extended = (new_supplier and len(parts)>=9 and parts[5].strip().startswith('uses:')
+                        and parts[6].strip().startswith('rem:') and parts[7].strip().startswith('vm:'))
+            body = '|'.join(parts[8:] if extended else parts[3:]).strip()
         elif '|' in line:
             head, tail = line.split('|', 1)
             if '=' not in head:label, body = head.strip(), tail.strip()
@@ -1557,7 +1603,8 @@ def _run_generation_locked(prompt: str, kind: str, timeout: int,
                     engine_kwargs["reference_images"] = refs
                 if stop_event is not None:
                     engine_kwargs["stop_event"] = stop_event
-                if kind == "video" and (store.get_account(cur_acc["id"]) or {}).get("video_quota_blocked"):
+                latest_account = store.get_account(cur_acc["id"]) or cur_acc
+                if kind == "video" and (not latest_account.get("enabled",True) or latest_account.get("video_quota_blocked")):
                     raise MuseQuotaExhaustedError("账号已被其他视频任务标记为不可用，未发送新的提示词")
                 res = engine.generate(cur_acc["cookies"], prompt, expect=kind,
                                       timeout=remaining, expires=cur_acc.get("cookies_exp"),
@@ -1916,7 +1963,7 @@ def _verified_existing_video(prompt: str, output_name: str | None):
 @app.post("/v1/videos")
 @app.post("/v1/videos/generations")
 async def create_video(req: VideoRequest, _=Depends(auth)):
-    existing = _verified_existing_video(req.prompt, req.output_name) if req.video_group else None
+    existing = _verified_existing_video(req.prompt, req.output_name) if req.video_group and req.prompt_template is None else None
     if existing:
         return {'id':existing['id'], 'task_id':existing['id'], 'object':'video.task',
                 'status':'completed', 'progress':100, 'reused_existing':True}
@@ -2776,10 +2823,12 @@ def test_account_proxy(aid: str, req: ProxyTestRequest | None = None, _=Depends(
 
 @app.delete("/admin/accounts/{aid}")
 def del_account(aid: str, _=Depends(auth)):
-    ok = store.delete_account(aid)
-    if not ok:
-        raise HTTPException(404, "账号不存在")
     with ACCOUNT_POOL.cond:
+        if aid in ACCOUNT_POOL.busy_accounts:
+            raise HTTPException(409, "Tài khoản đang chạy tác vụ; chờ hoàn tất rồi xóa")
+        ok = store.delete_account(aid)
+        if not ok:
+            raise HTTPException(404, "账号不存在")
         _PROXY_TEST_RECEIPTS.pop(aid, None)
     return {"deleted": True, "id": aid}
 
@@ -3033,7 +3082,7 @@ def extension_files():
 # ------------------------- 管理：任务 / 媒体 -------------------------
 @app.get("/admin/tasks")
 def admin_tasks(limit: int = 50, _=Depends(auth)):
-    return {"tasks": store.list_tasks(limit)}
+    return {"tasks": store.list_tasks(limit, include_active=True)}
 
 
 @app.delete("/admin/tasks/{tid}")
@@ -3730,30 +3779,43 @@ def email_login_start(payload: dict = Body(...), _=Depends(auth)):
     accounts = store.list_accounts()
     for record in records:
         matches = [a for a in accounts if a.get('label') == record['label']]
-        if len(matches) != 1:
-            raise HTTPException(400, 'Mỗi mã trong file phải khớp đúng một tài khoản đã có trong Pool')
-        record['id'] = matches[0]['id']
+        if len(matches)>1 or (not matches and not record.get('create_if_missing')):
+            raise HTTPException(400, 'Mỗi mã phải khớp duy nhất tài khoản đã có; file email/TempMail.Plus có thể nhập tài khoản mới')
+        record['id'] = matches[0]['id'] if matches else None
     with _EMAIL_LOGIN_LOCK:
         if _EMAIL_LOGIN_JOB.get('status') == 'running':
             raise HTTPException(409, 'Đang đăng nhập lại một đợt tài khoản')
         _EMAIL_LOGIN_JOB.clear()
-        _EMAIL_LOGIN_JOB.update(status='running', total=len(records), done=0, results=[])
+        total=len(records)
+        _EMAIL_LOGIN_JOB.update(status='running', total=total, done=0, results=[],cancel_requested=False)
     def worker():
         try:
             for record in records:
                 with _EMAIL_LOGIN_LOCK:
+                    if _EMAIL_LOGIN_JOB.get('cancel_requested'):break
                     _EMAIL_LOGIN_JOB['current_label'] = record['label']
                 result = dict(label=record['label'], ok=False)
                 try:
-                    with _account_operation(record['id']):
+                    with (_account_operation(record['id']) if record['id'] else nullcontext()):
                         cookies, expires, workspace = login(record)
-                        store.update_account(record['id'], cookies=cookies, cookies_exp=expires,
-                            expiry_anchor=int(time.time()), auth_valid=True, workspace_status=workspace,
-                            ok=True if workspace=='assigned' else False if workspace=='checkpoint_required' else None,
-                            note=('Đăng nhập hợp lệ' if workspace=='assigned' else
-                                  'Muse yêu cầu checkpoint; mở tài khoản trên Muse và hoàn tất xác minh' if workspace=='checkpoint_required' else
-                                  'Đăng nhập hợp lệ; workspace tạm chưa khả dụng'))
-                    result.update(ok=True, workspace=workspace)
+                        with ACCOUNT_POOL.cond:
+                            if not record['id']:
+                                matches=[a for a in store.list_accounts() if a.get('label')==record['label']]
+                                if len(matches)>1:raise LoginStopped('Có nhiều tài khoản trùng nhãn; cần đối chiếu trước khi cập nhật')
+                                if matches:
+                                    if matches[0]['id'] in ACCOUNT_POOL.busy_accounts:raise HTTPException(409,'Account busy')
+                                    record['id']=matches[0]['id']
+                                else:
+                                    account,_created=store.add_account_once(cookies,record['label'],cookies_exp=expires)
+                                    record['id']=account['id']
+                                    if record['id'] in ACCOUNT_POOL.busy_accounts:raise HTTPException(409,'Account busy')
+                            store.update_account(record['id'], cookies=cookies, cookies_exp=expires,
+                                expiry_anchor=int(time.time()), auth_valid=True, workspace_status=workspace,
+                                ok=True if workspace=='assigned' else False if workspace=='checkpoint_required' else None,
+                                note=('Đăng nhập hợp lệ' if workspace=='assigned' else
+                                      'Muse yêu cầu checkpoint; mở tài khoản trên Muse và hoàn tất xác minh' if workspace=='checkpoint_required' else
+                                      'Đăng nhập hợp lệ; workspace tạm chưa khả dụng'))
+                    result.update(ok=True, workspace=workspace,id=record['id'])
                 except LoginStopped as exc:
                     result['reason'] = str(exc)
                 except HTTPException:
@@ -3766,6 +3828,13 @@ def email_login_start(payload: dict = Body(...), _=Depends(auth)):
         finally:
             records.clear()
             with _EMAIL_LOGIN_LOCK:
-                _EMAIL_LOGIN_JOB['status'] = 'completed'
+                _EMAIL_LOGIN_JOB['status'] = 'cancelled' if _EMAIL_LOGIN_JOB.get('cancel_requested') else 'completed'
     threading.Thread(target=worker, daemon=True, name='email-login').start()
-    return dict(ok=True, total=len(records))
+    return dict(ok=True, total=total)
+
+
+@app.post('/admin/email-login/cancel')
+def email_login_cancel(_=Depends(auth)):
+    with _EMAIL_LOGIN_LOCK:
+        if _EMAIL_LOGIN_JOB.get('status')=='running':_EMAIL_LOGIN_JOB['cancel_requested']=True
+    return {'ok':True}

@@ -17,5 +17,10 @@ with sync_playwright() as p:
  resolved=json.loads(page.evaluate(MuseEngine._VIEWER_VIDEO_JS % json.dumps({'stale':[],'poster':'https://test/inline'})))
  assert resolved['src']=='https://test/actual.mp4',resolved
  assert json.loads(page.evaluate(MuseEngine._VIEWER_VIDEO_JS % json.dumps({'stale':['https://test/actual.mp4'],'poster':'https://test/inline'}))) is None
+ # File attachment cards expose the exact sandbox path in their current React props.
+ page.set_content('<button aria-label="Open animated video final.mp4"><img src="https://test/file-poster"></button>')
+ page.evaluate("""()=>{const b=document.querySelector('button');b.__reactFiberFixture={memoizedProps:{},return:{memoizedProps:{src:'sandbox://workspace/video-projects/current/final.mp4'}}};}""")
+ found=json.loads(page.evaluate(MuseEngine._ATT_JS))
+ assert len(found)==1 and found[0]['filePath']=='workspace/video-projects/current/final.mp4',found
  b.close()
 print('PASS: actual Play-video card, inline player, user uploads/avatar/stale sources excluded')

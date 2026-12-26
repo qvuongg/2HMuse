@@ -727,11 +727,15 @@ class Store:
         with _LOCK:
             return self.tasks.get(tid)
 
-    def list_tasks(self, limit: int = 50) -> list[dict]:
+    def list_tasks(self, limit: int = 50, include_active: bool = False) -> list[dict]:
         with _LOCK:
             items = sorted(self.tasks.values(),
                            key=lambda t: t.get("created_at") or 0, reverse=True)
-            return items[:limit]
+            recent = items[:limit]
+            if include_active:
+                ids={t.get('id') for t in recent}
+                recent += [t for t in items[limit:] if t.get('status') in ('queued','pending','processing','running') and t.get('id') not in ids]
+            return recent
 
     def delete_task(self, tid: str) -> bool:
         with _LOCK:
