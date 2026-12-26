@@ -1292,7 +1292,7 @@
     <div class="card">
       <h3>在线生视频测试 <span class="tag">POST /v1/videos</span></h3>
       <div class="hint">异步任务，一般 60–120 秒完成，页面会自动轮询进度。</div>
-      <div class="hint" data-no-i18n>Mỗi tài khoản chờ tối đa 8 phút cho video; quá mốc này hoặc nhận diện hết hạn mức thì thử tài khoản đang bật khác. Nếu tất cả tài khoản bị tắt hoặc đang chờ phục hồi, tác vụ sẽ báo lỗi. Số video 24h chỉ là số đã tạo qua tool, không phải hạn mức còn lại.</div>
+      <div class="hint" data-no-i18n>Mỗi tài khoản chờ tối đa 8 phút cho video; quá mốc này hoặc nhận diện hết hạn mức thì thử tài khoản đang bật khác. Nếu tất cả tài khoản bị tắt hoặc đang chờ phục hồi, tác vụ sẽ báo lỗi. Hạn mức và mốc đặt lại được hiển thị theo thông tin Muse trả về; bộ đếm của tool được ghi riêng.</div>
       <div class="row">
         <div style="flex:3"><label>提示词</label>
           <input type="text" id="vidPrompt" value="一只橙色小猫在草地上慢慢走动，阳光明媚"></div>
@@ -2594,12 +2594,8 @@ function fmtCooldownLeft(sec){
   return h > 0 ? `${h}h${m}m` : `${m}m`;
 }
 function videoUsageLine(a){
-  if (a.video_24h_count == null) return '';
-  const cnt = Number(a.video_24h_count || 0);
-  const budget=`Đã ghi nhận ${a.video_completed_total||0}/${a.video_account_limit||10} · Còn ${a.video_budget_remaining??10}`;
-  const cls = cnt >= 30 ? 'color:var(--bad)' : cnt >= 20 ? 'color:var(--warn)' : 'color:var(--muted)';
-  const nextStr = a.video_next_slot_at ? `\n最早一条将于 ${fmtTime(a.video_next_slot_at)} 滚出24h窗口` : '';
-  return `<div class="mono" style="font-size:11px;margin-top:2px;${cls}" title="Chỉ đếm video hoàn thành qua tool trong 24 giờ; không phải hạn mức còn lại. Không tính video đã tạo trên Muse hoặc công cụ khác.${nextStr}">${budget}<br>Tool · 24h: ${cnt} video</div>`;
+  const budget=`Chu kỳ 7 ngày: ${a.video_completed_total||0}/${a.video_account_limit||12} · Còn ${a.video_budget_remaining??12}`;
+  return `<div class="mono" style="font-size:11px;margin-top:2px;color:var(--muted)" title="Chu kỳ riêng của tool, không phải lịch đặt lại của Muse. Tài khoản Disabled không tự bật lại.">${budget}${a.video_cycle_resets_at?'<br>Đặt lại: '+esc(fmtTime(a.video_cycle_resets_at)):''}</div>`;
 }
 function quotaBadge(a){
   const q = a.quota;

@@ -1606,6 +1606,12 @@ def _run_generation_locked(prompt: str, kind: str, timeout: int,
                 latest_account = store.get_account(cur_acc["id"]) or cur_acc
                 if kind == "video" and (not latest_account.get("enabled",True) or latest_account.get("video_quota_blocked")):
                     raise MuseQuotaExhaustedError("账号已被其他视频任务标记为不可用，未发送新的提示词")
+                if kind == "video":
+                    def check_before_send():
+                        current=store.get_account(cur_acc["id"])
+                        if not current or not current.get("enabled",True) or current.get("video_quota_blocked"):
+                            raise MuseQuotaExhaustedError("Account Disabled/limit; prompt was not sent after page/image preparation")
+                    engine_kwargs["before_send"]=check_before_send
                 res = engine.generate(cur_acc["cookies"], prompt, expect=kind,
                                       timeout=remaining, expires=cur_acc.get("cookies_exp"),
                                       account_id=cur_acc["id"], on_progress=on_progress,
@@ -1653,13 +1659,13 @@ def _record_generation_failure(cur_acc: dict, exc: Exception, kind: str = "video
         store.touch_keepalive(cur_acc["id"], None, f"代理异常: {str(exc)[:160]}")
         engine.close_current_page()
         return exc
+    if kind == "video" and not isinstance(exc, MuseQuotaExhaustedError) and engine._media_quota_exhausted(str(exc)):
+        exc = MuseQuotaExhaustedError(str(exc))
     if (kind == "video" and isinstance(exc, MuseModelRefusalError)
             and engine._media_region_unavailable(str(exc))):
         store.mark_video_cooldown(cur_acc["id"], str(exc), mode="region")
         engine.close_current_page()
         return exc
-    if kind == "video" and not isinstance(exc, MuseQuotaExhaustedError) and engine._media_quota_exhausted(str(exc)):
-        exc = MuseQuotaExhaustedError(str(exc))
     if isinstance(exc, MuseQuotaExhaustedError):
         if kind == "video":
             until = store.mark_video_cooldown(cur_acc["id"], str(exc), mode="quota")

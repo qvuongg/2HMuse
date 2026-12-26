@@ -4,6 +4,11 @@ from pathlib import Path
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from engine import MuseEngine
 positive=[
+ 'Video này chưa tạo được vì đã chạm giới hạn tạo video trong 7 ngày, nên hiện chưa có file MP4 để gửi.',
+ 'Cảnh chưa tạo được vì đã chạm giới hạn tạo video của 7 ngày gần nhất.',
+ 'You have reached your weekly video limit.',
+ 'Weekly video limit reached.',
+
  'Video chưa tạo được vì đã chạm giới hạn tạo video trong giờ này, nên chưa có file MP4 để gửi.',
  'Lần này chưa tạo được video — hệ thống tạo video đã chạm giới hạn theo giờ, nên chưa có file MP4.',
  'Lần tạo này bị chặn bởi giới hạn video theo giờ nên chưa có MP4.',
@@ -12,7 +17,7 @@ positive=[
 for text in positive:
  assert MuseEngine._media_quota_exhausted(text),text
  assert not MuseEngine._media_status_pending(text)
-for text in ['Video chưa tạo được vì hệ thống đang quá tải.', 'Video bị chặn ở bước kiểm tra an toàn.', 'Video đã hoàn thành; giới hạn video theo giờ vẫn chưa đạt.']:
+for text in ['Video chưa tạo được vì hệ thống đang quá tải.', 'Video bị chặn ở bước kiểm tra an toàn.', 'Video đã hoàn thành; giới hạn video theo giờ vẫn chưa đạt.', 'Giới hạn video tuần đã khôi phục; video đã hoàn thành.', 'Tài khoản chưa chạm giới hạn video trong 7 ngày.']:
  assert not MuseEngine._media_quota_exhausted(text),text
 print('PASS: actual hourly quota replies detected; overload, safety rejection and healthy replies excluded')
 

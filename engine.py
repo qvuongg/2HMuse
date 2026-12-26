@@ -2039,13 +2039,15 @@ class MuseEngine:
         r"返回了?限额|仍在耗尽周期|仍在同一额度周期|没有重复探额度|不再重复探额度|"
         r"(?:rolling\s*24[\s-]*h(?:our)?|daily|24[\s-]*h(?:our)?)\s*(?:video\s*)?(?:quota|limit|allowance|credits?)\s*(?:is\s*)?(?:exhausted|reached|used\s*up|exceeded|depleted)|"
         r"\bvideo_(?:daily|weekly)_budget_exhausted\b|"
+        r"đã\s+(?:chạm|đạt|vượt)\s+(?:quá\s+)?giới hạn\s+(?:tạo\s+)?video|"
+        r"(?:weekly|7[ -]*day|seven[ -]*day)\s+(?:video\s+)?(?:quota|limit|allowance)\s+(?:has been\s+|is\s+)?(?:exhausted|reached|exceeded|used\s*up)|"
         r"(?:đã\s+)?(?:chạm|đạt|vượt)\s+(?:quá\s+)?giới hạn[^.\n]{0,50}(?:theo giờ|trong giờ|giờ này)|"
         r"(?:bị chặn|bị từ chối|chưa tạo được|không tạo được)[^.\n]{0,100}giới hạn\s+(?:tạo\s+)?video\s+(?:theo giờ|trong giờ|mỗi giờ)|"
         r"(?:hạn mức|giới hạn|lượt tạo|lượt video)[^.\n]{0,70}(?:đã hết|dùng hết|sử dụng hết|cạn|đạt giới hạn)|"
         r"(?:đã dùng hết|đã sử dụng hết|hết)[^.\n]{0,40}(?:hạn mức|lượt tạo video|lượt video)|"
         r"quota\s*(?:is\s*)?(?:exhausted|exceeded|reached|depleted|used\s*up)|"
         r"(?:you(?:['’]ve| have)|this account has|your account has)\s+(?:reached|hit)\s+(?:your\s+|the\s+)?"
-        r"(?:(?:daily|rolling|24[ -]*hour|video|generation|free|usage)\s+){0,5}(?:limit|quota)|"
+        r"(?:(?:daily|weekly|7[ -]*day|rolling|24[ -]*hour|video|generation|free|usage)\s+){0,5}(?:limit|quota)|"
         r"(?:video|generation|daily)\s+(?:generation\s+)?(?:limit|quota)\s+(?:has been\s+|is\s+)?(?:reached|exceeded|exhausted)|"
         r"(?:no|zero|0)\s+(?:video\s+)?(?:generations?|credits?|videos?)\s+(?:remaining|left)|"
         r"(?:used|generated|created)\s+all\s+(?:of\s+)?your\s+(?:available\s+|daily\s+|free\s+)?(?:videos?|video credits|video generations)|"
@@ -2056,10 +2058,22 @@ class MuseEngine:
         re.I,
     )
 
+    _EXTRA_VIDEO_QUOTA_RE = re.compile(
+        r"(?:không còn|đã hết|đã dùng hết|đã sử dụng hết|đã cạn)\s+(?:lượt|hạn mức|quota)[^.\n]{0,50}(?:video|tạo video)|"
+        r"(?:hạn mức|lượt tạo video)[^.\n]{0,60}(?:đã cạn|đã hết|đã dùng hết)|"
+        r"(?:weekly|7[ -]*day|seven[ -]*day)\s+(?:video\s+)?(?:generation\s+)?(?:limit|quota|allowance)\s+(?:has been\s+|is\s+)?(?:reached|exhausted|exceeded|depleted)|"
+        r"(?:video|generation)[^.\n]{0,35}(?:limit|quota)\s+(?:has been\s+|is\s+)?(?:exhausted|reached|exceeded)|"
+        r"\b(?:VIDEO_WEEKLY_LIMIT_REACHED|VIDEO_QUOTA_EXCEEDED|WEEKLY_VIDEO_QUOTA_EXHAUSTED)\b|"
+        r"(?:video(?:generierungs)?limit|wochenlimit|videokontingent)\s+(?:(?:wurde|ist|bereits|schon|vollständig)\s+){0,3}(?:erreicht|ausgeschöpft|aufgebraucht)|"
+        r"(?:týdenní limit(?: pro videa)?|limit pro generování videí|limit videí)\s+(?:(?:byl|je|již)\s+){0,2}(?:dosažen|vyčerpán|překročen)|"
+        r"(?:vyčerpali jste|dosáhli jste)[^.\n]{0,35}(?:limit|kvót)|"
+        r"(?:近\s*7\s*天|每周|本周|七天)[^。\n]{0,40}(?:视频|生成)[^。\n]{0,25}(?:已达上限|达到上限|已用完|耗尽)", re.I)
+
     @classmethod
     def _media_quota_exhausted(cls, text: str) -> bool:
-        clean = cls._clean_model_text(text, limit=2000)
-        return bool(clean and cls._QUOTA_EXHAUSTED_RE.search(clean))
+        clean = unicodedata.normalize("NFC", cls._clean_model_text(text, limit=32000))
+        clean = re.sub(r"[\s\u200b\ufeff]+", " ", clean)
+        return bool(clean and (cls._QUOTA_EXHAUSTED_RE.search(clean) or cls._EXTRA_VIDEO_QUOTA_RE.search(clean)))
 
     @classmethod
     def _media_status_pending(cls, text: str) -> bool:
@@ -2759,7 +2773,7 @@ class MuseEngine:
                  timeout: int = 240, expires: dict | None = None, account_id: str | None = None,
                  on_progress=None, reference_image: str | None = None,
                  reference_images: list[str] | None = None,
-                 stop_event=None) -> dict:
+                 stop_event=None, before_send=None) -> dict:
         deadline = time.monotonic() + timeout
         self.ensure_page(cookies, expires, account_id=account_id)
         self.reset_thread(for_chat=False)
@@ -2770,13 +2784,13 @@ class MuseEngine:
             self._clear_attachments()
         try:
             return self._generate_attached(prompt, expect, deadline, on_progress,
-                                           stop_event, (upload or {}).get("hashes") or set())
+                                           stop_event, (upload or {}).get("hashes") or set(), before_send=before_send)
         finally:
             if upload:
                 shutil.rmtree(upload["dir"], ignore_errors=True)
 
     def _generate_attached(self, prompt: str, expect: str, deadline: float,
-                           on_progress, stop_event, upload_hashes: set) -> dict:
+                           on_progress, stop_event, upload_hashes: set, before_send=None) -> dict:
         atts_before = self.attachments()
         baseline_sources = {a.get(k) for a in atts_before for k in ("src", "vSrc", "iSrc", "filePath") if a.get(k)}
         base = atts_before[-1] if atts_before else {}
@@ -2784,6 +2798,8 @@ class MuseEngine:
         base_agent_cnt = self._agent_count()
         if time.monotonic() >= deadline:
             raise MuseGenerationError("任务准备超时，已停止发送")
+        if before_send is not None:
+            before_send()
         if self._send(prompt) not in ("clicked", "enter-sent"):
             raise MuseGenerationError("提示词发送未确认，已停止生成")
         os.makedirs(self.cfg.media_dir, exist_ok=True)

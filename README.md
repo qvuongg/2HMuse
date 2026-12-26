@@ -2,7 +2,7 @@
 
 Bản tùy chỉnh Muse2API dùng cho quy trình tạo video hàng loạt của 2H.
 
-Phiên bản hiện tại: **1.7.0**. Xem [lịch sử thay đổi](CHANGELOG.md).
+Phiên bản hiện tại: **1.7.1**. Xem [lịch sử thay đổi](CHANGELOG.md).
 
 ## Tính năng
 

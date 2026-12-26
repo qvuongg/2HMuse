@@ -1,18 +1,16 @@
 {
-  "version": "1.7.0",
+  "version": "1.7.1",
   "updated_at": "2026-12-26",
   "repo": "https://github.com/qvuongg/2HMuse",
   "upstream_repo": "https://github.com/czg86389-hub/muse2api",
   "highlights": [
-    "Đồng bộ trạng thái Playground và Tasks; giữ tác vụ đang chạy trong danh sách và tránh gửi trùng khi mất kết nối.",
-    "Nhập OTP tự động từ file TempMail.Plus 2 hoặc 3 cột; giữ nguyên tài khoản Disabled và số video đã dùng.",
-    "Tắt video xem trước trong trình duyệt nền, giảm đọc giao diện và cuộn thừa; giữ nguyên 6 luồng.",
-    "Disable tài khoản ngay khi nhận giới hạn video; bổ sung khôi phục video có sẵn, tùy chỉnh prompt và xóa nhiều tài khoản."
+    "Disabled ngay khi nhận limit; kiểm tra lại tài khoản ngay trước khi gửi prompt và giữ trạng thái qua khởi động lại.",
+    "Nhận diện thêm thông báo giới hạn tuần bằng Việt, Anh, Đức, Séc và Trung; phân biệt lỗi mạng, quá tải và kiểm duyệt.",
+    "Bộ đếm riêng của tool tự đặt lại sau 7 ngày; hiển thị mốc đặt lại, không tự bật tài khoản Disabled."
   ],
   "highlights_en": [
-    "Synchronize Playground and Tasks with authoritative server status; retain older active jobs and prevent duplicate submissions.",
-    "Import TempMail.Plus OTP accounts from two- or three-column files while preserving Disabled flags and usage counters.",
-    "Disable background video previews and avoid redundant style reads and scrolling while retaining six-way concurrency.",
-    "Disable accounts on the first explicit video quota reply; improve existing-file recovery, prompt templates and bulk account deletion."
+    "Disable accounts on explicit quota replies and recheck before sending prompts; persist blocks across restarts.",
+    "Recognize additional weekly-limit replies in Vietnamese, English, German, Czech and Chinese without treating transient errors as quota.",
+    "Reset the local video counter every seven days and display its reset time without re-enabling Disabled accounts."
   ]
 }

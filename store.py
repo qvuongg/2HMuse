@@ -176,6 +176,7 @@ class Store:
         self.video_routing = _read(self.video_routing_path, {"groups": {}})
         self.seed_video_history_from_tasks()
         self._seed_video_quota_blocks()
+        self._refresh_video_periods()
         self._seed_video_budgets()
         if not self.video_routing.get("preferred"):
             completed = [t for t in self.tasks.values() if t.get("kind")=="video" and t.get("status")=="completed" and t.get("account")]
@@ -183,6 +184,29 @@ class Store:
                 self.video_routing["preferred"] = max(completed,key=lambda t:t.get("updated_at") or t.get("created_at") or 0)["account"]
 
     VIDEO_ACCOUNT_LIMIT = 12
+    VIDEO_PERIOD_SECONDS = 7 * 86400
+
+    @classmethod
+    def _reset_video_period(cls, account, now):
+        start = int(account.get('video_period_started_at') or 0)
+        if start <= 0:
+            account['video_period_started_at'] = now
+            return True
+        if now < start + cls.VIDEO_PERIOD_SECONDS:
+            return False
+        periods = (now-start)//cls.VIDEO_PERIOD_SECONDS
+        account['video_period_started_at'] = start + periods*cls.VIDEO_PERIOD_SECONDS
+        account['video_completed_total'] = 0
+        # Never clear Disabled, quota blocks, or cooldowns on a clock reset.
+        return True
+
+    def _refresh_video_periods(self):
+        with _LOCK:
+            now=int(time.time());changed=False
+            for account in self.accounts:
+                changed=self._reset_video_period(account,now) or changed
+            if changed:_write(self.cfg.accounts_file,self.accounts)
+
 
     @classmethod
     def video_budget_remaining(cls, account):
@@ -190,7 +214,7 @@ class Store:
 
     def _enforce_video_budget(self, account):
         if self.video_budget_remaining(account) == 0:
-            reason=f"Đã đủ {self.VIDEO_ACCOUNT_LIMIT} video được ghi nhận; tài khoản Disabled cho đến khi bạn chủ động đặt lại hạn mức."
+            reason=f"Đã đủ {self.VIDEO_ACCOUNT_LIMIT} video trong chu kỳ 7 ngày của tool; giữ Disabled cho đến khi bạn chủ động xử lý tài khoản."
             account.update(enabled=False, video_quota_blocked=True, video_quota_disabled=True,
                            video_local_limit_reached=True, video_quota_block_reason=reason, note=reason)
 
@@ -210,34 +234,31 @@ class Store:
             return self.video_routing.get("groups", {}).get(group, {}).get("account") if group else None
 
     def _seed_video_quota_blocks(self):
-        """Remember terminal quota failures across restarts until manually reopened."""
+        """Replay explicit quota evidence against the account that made that attempt."""
+        from engine import MuseEngine
         with _LOCK:
-            changed = False
-            # A new successful submission after an old quota failure proves historical recovery.
-            # Completion of a sibling submitted before that failure does not.
-            recovered = {}
-            for a in self.accounts:
-                reason = str(a.get("video_cooldown_reason") or "")
-                if not a.get("video_quota_blocked") and re.search(r"额度|限额|quota|budget_exhausted|limit reached|hết hạn mức", reason, re.I):
-                    a.update(video_quota_blocked=True, video_quota_blocked_at=int(time.time()), video_quota_block_reason=reason[:1000])
-                    changed = True
-            for t in self.tasks.values():
-                if t.get("kind") == "video" and t.get("status") == "completed":
-                    aid = t.get("account")
-                    recovered[aid] = max(recovered.get(aid, 0), int(t.get("created_at") or 0))
+            changed=False;recovered={};evidence=[]
             for task in self.tasks.values():
-                if task.get("kind") != "video" or task.get("status") != "failed":continue
-                error = str(task.get("error") or task.get("last_error") or "")
-                if not re.search(r"额度|限额|quota|budget_exhausted|limit reached|hết hạn mức", error, re.I):continue
-                for a in self.accounts:
-                    if a["id"] != task.get("account"):continue
-                    ts = int(task.get("updated_at") or task.get("created_at") or 0)
-                    if ts <= max(int(a.get("video_cooldown_cleared_at") or 0), recovered.get(a["id"], 0)):continue
-                    if not a.get("video_quota_blocked"):
-                        a.update(video_quota_blocked=True,video_quota_blocked_at=ts,video_quota_block_reason=error[:1000]);changed=True
-            for a in self.accounts:
-                if a.get("video_quota_blocked") and a.get("enabled", True):
-                    a.update(enabled=False, video_quota_disabled=True); changed=True
+                if task.get('kind')!='video':continue
+                history=task.get('attempt_history') or []
+                if task.get('status')=='completed' and task.get('account'):
+                    ts=(history[-1].get('started_at') if history else None) or task.get('created_at') or 0
+                    aid=task['account'];recovered[aid]=max(recovered.get(aid,0),ts)
+                if history:
+                    evidence.extend((h.get('account'),h.get('ended_at') or h.get('started_at') or 0,str(h.get('error') or '')) for h in history if h.get('error'))
+                elif task.get('status')=='failed':
+                    evidence.append((task.get('account'),task.get('updated_at') or task.get('created_at') or 0,str(task.get('error') or task.get('last_error') or '')))
+            for account in self.accounts:
+                aid=account['id'];cleared=account.get('video_cooldown_cleared_at') or 0
+                reason=str(account.get('video_cooldown_reason') or '')
+                if MuseEngine._media_quota_exhausted(reason):
+                    evidence.append((aid,account.get('video_quota_blocked_at') or int(time.time()),reason))
+                for target,ts,error in evidence:
+                    if target!=aid or ts<=max(cleared,recovered.get(aid,0)):continue
+                    if MuseEngine._media_quota_exhausted(error) and not account.get('video_quota_blocked'):
+                        account.update(video_quota_blocked=True,video_quota_blocked_at=ts,video_quota_block_reason=error[:1000]);changed=True
+                if account.get('video_quota_blocked') and account.get('enabled',True):
+                    account.update(enabled=False,video_quota_disabled=True);changed=True
             if changed:_write(self.cfg.accounts_file,self.accounts)
 
     # ---------- 账号 ----------
@@ -251,6 +272,7 @@ class Store:
                    "cookies_exp": exp, "expires_at": account_expiry(exp, now),
                    "expiry_anchor": None,
                    "enabled": True, "created_at": now,
+                   "video_period_started_at": now, "video_completed_total": 0,
                    "last_used": None, "last_keepalive": None, "use_count": 0,
                    "ok": None, "note": "", "synced_at": None}
             self.accounts.append(acc)
@@ -275,6 +297,7 @@ class Store:
 
     def list_accounts(self) -> list[dict]:
         with _LOCK:
+            self._refresh_video_periods()
             now = int(time.time())
             out = []
             for a in self.accounts:
@@ -299,6 +322,7 @@ class Store:
                 vts = self._prune_video_ts(a, now)
                 v_until = int(a.get("video_cooldown_until") or 0)
                 item["video_24h_count"] = len(vts)
+                item["video_cycle_resets_at"] = int(a["video_period_started_at"]) + self.VIDEO_PERIOD_SECONDS
                 item["video_account_limit"] = self.VIDEO_ACCOUNT_LIMIT
                 item["video_completed_total"] = int(a.get("video_completed_total") or 0)
                 item["video_budget_remaining"] = self.video_budget_remaining(a)
@@ -368,6 +392,7 @@ class Store:
             now = int(time.time())
             for a in self.accounts:
                 if a["id"] == aid:
+                    self._reset_video_period(a,now)
                     vts = self._prune_video_ts(a, now)
                     vts.append(now)
                     a["video_timestamps"] = vts
@@ -528,6 +553,7 @@ class Store:
         """选择可用账号：视频任务自动跳过处于 24h 额度冷却的账号，并优先按 24h 已出片数最少均摊负载。
         exclude_ids: 需要排除的账号 ID 集合（例如正在被其他并发线程占用或本次已尝试失败的账号）。"""
         with _LOCK:
+            self._refresh_video_periods()
             now = time.time()
             live = [a for a in self.accounts if a.get("enabled", True) and a.get("workspace_status") != "checkpoint_required" and a.get("cookies")]
             if not live:
